@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>我的私人書房 - 旗艦優化版</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@500;700&family=Noto+Sans+TC:wght@300;400;500;700&display=swap');
+
+        :root {
+            --book-width: 460px;
+            --book-height: 640px;
+            --paper-color: #fdfaf6;
+            --desktop-bg: #d4d1cc;
+            --sidebar-width: 200px;
+        }
+
+        body.theme-sepia { --paper-color: #f2e9d5; --desktop-bg: #c5b8a5; }
+        body.theme-dark { --paper-color: #222222; --desktop-bg: #121212; color: #888; }
+        body.theme-dark .page { background: #222; border-color: #333; }
+        body.theme-dark .info-page { background: #181818; color: #ddd; }
+        body.theme-dark .gutter-shadow { opacity: 0.5; }
+        body.theme-dark .pdf-content { mix-blend-mode: screen; filter: invert(0.92) contrast(1.1); }
+        body.theme-dark #sidebar-toggle { background-color: rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.5); }
+        body.theme-dark #sidebar-toggle:hover { color: white; }
+
+        /* 全螢幕狀態下的版面調整 */
+        body.is-fullscreen #book-viewport { padding-top: 0 !important; padding-bottom: 0 !important; }
+
+        body {
+            background-color: var(--desktop-bg);
+            background-image: radial-gradient(circle at 50% 30%, rgba(255,255,255,0.4) 0%, transparent 80%);
+            perspective: 3000px;
+            overflow: hidden;
+            touch-action: none;
+            font-family: 'Noto Sans TC', sans-serif;
+            transition: all 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        /* 側邊欄縮圖導航 */
+        #sidebar {
+            position: fixed;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            width: var(--sidebar-width);
+            background: rgba(255, 255, 255, 0.6);
+            backdrop-filter: blur(20px);
+            border-right: 1px solid rgba(0,0,0,0.05);
+            z-index: 1500;
+            transform: translateX(-100%);
+            transition: transform 0.4s cubic-bezier(0.19, 1, 0.22, 1);
+            overflow-y: auto;
+            padding: 80px 15px 20px;
+        }
+        #sidebar.open { transform: translateX(0); }
+        
+        .thumb-item canvas { width: 100%; height: auto; }
+        .thumb-item.active {
+            border-color: #d97706; /* amber-600 */
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+
+        /* 置中書本，預留頂部工具列空間 */
+        #book-viewport {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 100vw;
+            height: 100vh;
+            padding-top: 80px; 
+            transition: padding-left 0.4s cubic-bezier(0.19, 1, 0.22, 1);
+        }
+        body.sidebar-open #book-viewport { padding-left: var(--sidebar-width); }
+
+        #book-scaler {
+            transform-origin: center center;
+            transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .book-container {
+            position: relative;
+            width: calc(var(--book-width) * 2);
+            height: var(--book-height);
+            transform-style: preserve-3d;
+            transition: transform 0.8s cubic-bezier(0.645, 0.045, 0.355, 1);
+        }
+
+        .book-container::after {
+            content: '';
+            position: absolute;
+            inset: -10px;
+            background: rgba(0,0,0,0.12);
+            filter: blur(40px);
+            transform: translateZ(-30px);
+            border-radius: 8px;
+            pointer-events: none;
+        }
+
+        .sheet {
+            position: absolute;
+            width: var(--book-width);
+            height: 100%;
+            top: 0;
+            right: 0;
+            transform-origin: left;
+            transition: transform 1s cubic-bezier(0.645, 0.045, 0.355, 1);
+            transform-style: preserve-3d;
+            z-index: 1;
+        }
+
+        .page {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            top: 0;
+            left: 0;
+            backface-visibility: hidden;
+            background: var(--paper-color);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            border: 1px solid rgba(0,0,0,0.05);
+            background-image: url('https://www.transparenttextures.com/patterns/p6.png');
+        }
+
+        .page.back { transform: rotateY(180deg); }
+        .sheet.flipped { transform: rotateY(-180deg); }
+
+        .gutter-shadow {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            width: 80px;
+            pointer-events: none;
+            z-index: 50;
+        }
+        .front .gutter-shadow {
+            left: 0;
+            background: linear-gradient(to right, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0.03) 30%, transparent 100%);
+        }
+        .back .gutter-shadow {
+            right: 0;
+            background: linear-gradient(to left, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0.03) 30%, transparent 100%);
+        }
+
+        .spine-line {
+            position: absolute;
+            left: 50%;
+            top: 0;
+            bottom: 0;
+            width: 2px;
+            background: rgba(0,0,0,0.1);
+            transform: translateX(-50%);
+            z-index: 1000;
+        }
+
+        .tool-island {
+            transition: transform 0.4s cubic-bezier(0.19, 1, 0.22, 1), opacity 0.3s;
+        }
+        #toolbar.collapsed .tool-island { transform: translateY(-100%) scale(0.9); opacity: 0; pointer-events: none; }
+
+        .pdf-content {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            mix-blend-mode: multiply;
+        }
+
+        .page-note {
+            position: absolute;
+            bottom: 40px;
+            right: 40px;
+            max-width: 240px;
+            background: #fff9c4;
+            padding: 16px 22px;
+            border-radius: 2px 25px 2px 2px;
+            font-size: 13px;
+            line-height: 1.6;
+            color: #5d4037;
+            box-shadow: 8px 8px 20px rgba(0,0,0,0.12);
+            z-index: 60;
+            border-left: 5px solid #fbc02d;
+            transform: rotate(-1.5deg);
+            animation: noteAppear 0.4s ease-out;
+        }
+        @keyframes noteAppear { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+        /* 防彈級純 CSS Tooltip */
+        .btn-action {
+            position: relative;
+        }
+        .btn-action::after {
+            content: attr(data-title);
+            position: absolute;
+            bottom: -35px;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: #27272a; 
+            color: #ffffff;
+            font-size: 11px;
+            font-family: sans-serif;
+            padding: 4px 10px;
+            border-radius: 6px;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease-in-out;
+            white-space: nowrap;
+            z-index: 3000;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        .btn-action:hover::after {
+            opacity: 1;
+        }
+        
+        /* 隱藏 disabled 狀態下的 Tooltip */
+        .btn-action:disabled::after {
+            display: none;
+        }
+
+        /* 整合後的導航拉桿與進度條樣式 */
+        .slider-container {
+            position: relative;
+            width: 100%;
+            height: 4px;
+            display: flex;
+            align-items: center;
+        }
+        .slider-bg {
+            position: absolute;
+            inset: 0;
+            background-color: rgba(255, 255, 255, 0.15);
+            border-radius: 9999px;
+            overflow: hidden;
+        }
+        #progress-fill {
+            height: 100%;
+            background-color: #fbbf24;
+            width: 0%;
+            transition: width 0.3s ease-out;
+        }
+        input[type=range] {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            -webkit-appearance: none;
+            cursor: pointer;
+            z-index: 10;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            width: 12px;
+            height: 12px;
+            background-color: #fbbf24;
+            border-radius: 50%;
+            -webkit-appearance: none;
+            box-shadow: 0 0 0 2px #18181b; 
+            transition: transform 0.1s;
+        }
+        input[type=range]::-webkit-slider-thumb:hover {
+            transform: scale(1.3);
+        }
+
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-thumb { background-color: rgba(161, 161, 170, 0.2); border-radius: 9999px; }
+    </style>
+</head>
+<body class="flex flex-col items-center min-h-screen">
+
+    <!-- 縮圖導航側邊欄 -->
+    <aside id="sidebar">
+        <div id="thumb-container"></div>
+    </aside>
+
+    <button id="sidebar-toggle" class="btn-action fixed top-6 left-6 z-[3000] p-3 bg-zinc-900/10 backdrop-blur-md rounded-full text-zinc-900/50 hover:text-zinc-900 transition-all" data-title="切換導航欄">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path></svg>
+    </button>
+    
+    <button id="ui-toggle-btn" class="btn-action fixed top-6 right-6 z-[3000] p-3 bg-zinc-900/10 backdrop-blur-md rounded-full text-zinc-900/50 hover:text-zinc-900 transition-all" data-title="隱藏選單">
+        <svg id="ui-toggle-icon" class="w-5 h-5 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"></path></svg>
+    </button>
+
+    <!-- 整合後的旗艦工具欄 -->
+    <header id="toolbar" class="z-[2000] fixed top-6 w-full px-4 flex justify-center">
+        <div class="tool-island bg-zinc-900/90 backdrop-blur-2xl border border-white/10 shadow-2xl rounded-2xl px-6 py-2.5 flex items-center gap-4 text-white">
+            
+            <!-- 1. 檔案資訊 -->
+            <div class="flex items-center gap-4 pr-5 border-r border-white/10 shrink-0">
+                <div class="w-8 h-8 bg-amber-500 rounded-lg flex items-center justify-center font-bold text-zinc-900 text-xs shadow-lg">PDF</div>
+                <span id="header-filename" class="text-[10px] font-black tracking-widest uppercase truncate max-w-[120px]">私人典藏館</span>
+            </div>
+
+            <!-- 2. 整合導航欄 (進度條與翻頁按鈕) -->
+            <div class="flex items-center gap-1 pr-4 border-r border-white/10 shrink-0">
+                <button id="prev-btn" class="btn-action flex items-center justify-center p-2 hover:bg-white/10 rounded-xl transition-all active:scale-90 disabled:opacity-30 disabled:pointer-events-none" data-title="上一頁">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
+                </button>
+                
+                <div class="flex flex-col items-center justify-center w-36 gap-1.5 mx-2">
+                    <span id="page-info" class="text-[10px] font-serif italic font-bold text-zinc-300 tracking-widest pointer-events-none">0 / 0</span>
+                    <!-- 進度條與拉桿疊合區塊 -->
+                    <div class="slider-container">
+                        <div class="slider-bg">
+                            <div id="progress-fill"></div>
+                        </div>
+                        <input type="range" id="page-slider" min="0" max="0" value="0">
+                    </div>
+                </div>
+
+                <button id="next-btn" class="btn-action flex items-center justify-center p-2 hover:bg-white/10 rounded-xl transition-all active:scale-90 disabled:opacity-30 disabled:pointer-events-none" data-title="下一頁">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                </button>
+            </div>
+
+            <!-- 3. 原本的工具按鈕 -->
+            <nav class="flex items-center gap-2 shrink-0">
+                <label class="btn-action flex items-center justify-center p-2.5 hover:bg-white/10 rounded-xl transition-all active:scale-90 cursor-pointer" data-title="開啟">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"></path></svg>
+                    <input type="file" id="pdf-upload" accept="application/pdf" class="hidden">
+                </label>
+                <button id="add-note-btn" class="btn-action flex items-center justify-center p-2.5 hover:bg-white/10 rounded-xl transition-all active:scale-90" data-title="註記">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                </button>
+                <button id="export-btn" class="btn-action flex items-center justify-center p-2.5 hover:bg-white/10 rounded-xl transition-all active:scale-90 text-amber-400" data-title="匯出">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                </button>
+                
+                <div class="w-[1px] h-4 bg-white/10 mx-2"></div>
+                
+                <button id="theme-toggle" class="btn-action flex items-center justify-center p-2.5 hover:bg-white/10 rounded-xl transition-all active:scale-90" data-title="氛圍">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"></path></svg>
+                </button>
+                <button id="fullscreen-btn" class="btn-action flex items-center justify-center p-2.5 hover:bg-white/10 rounded-xl transition-all active:scale-90" data-title="全螢幕">
+                    <span id="fullscreen-icon">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
+                    </span>
+                </button>
+                <button id="lock-toggle" class="btn-action flex items-center justify-center p-2.5 hover:bg-white/10 rounded-xl transition-all active:scale-90" data-title="鎖定">
+                    <span id="lock-icon">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z"></path></svg>
+                    </span>
+                </button>
+            </nav>
+        </div>
+    </header>
+
+    <!-- Toast 提示置中處理 -->
+    <div id="toast" class="fixed bottom-24 left-1/2 -translate-x-1/2 bg-zinc-900 text-white px-6 py-2 rounded-full text-xs font-bold shadow-2xl transform translate-y-20 opacity-0 pointer-events-none transition-all duration-500 z-[5000]">
+        已儲存筆記
+    </div>
+
+    <!-- 筆記彈窗 -->
+    <div id="modal-overlay" class="hidden fixed inset-0 bg-zinc-900/60 backdrop-blur-sm z-[4000] flex items-center justify-center p-4">
+        <div class="bg-white rounded-[2rem] shadow-2xl p-8 w-full max-w-sm border border-white/20">
+            <div class="flex items-center gap-3 mb-6 text-zinc-800">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
+                <h3 class="text-lg font-bold tracking-tight">書頁筆記</h3>
+            </div>
+            <textarea id="note-textarea" rows="4" class="w-full bg-zinc-50 border-none rounded-2xl p-5 text-sm focus:ring-2 focus:ring-amber-200 outline-none transition resize-none placeholder-zinc-300" placeholder="在此處寫下感觸..."></textarea>
+            <div class="flex justify-end gap-3 mt-8">
+                <button id="cancel-note" class="text-xs text-zinc-400 font-bold px-4 hover:text-zinc-600">取消</button>
+                <button id="save-note" class="px-10 py-3 text-xs bg-zinc-900 text-white rounded-full font-black shadow-xl hover:bg-black transition">儲存筆記</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 渲染狀態 -->
+    <div id="status-box" class="hidden fixed inset-0 z-[2500] flex items-center justify-center bg-stone-100/40 backdrop-blur-xl">
+        <div class="text-center">
+            <div class="w-14 h-14 border-4 border-zinc-200 border-t-amber-500 rounded-full animate-spin mx-auto mb-6 shadow-xl"></div>
+            <p id="status-text" class="text-[10px] font-black text-zinc-600 tracking-[0.4em] uppercase">正在精心綁定書頁</p>
+        </div>
+    </div>
+
+    <!-- 核心書本視圖 -->
+    <div id="book-viewport">
+        <div id="book-scaler">
+            <div id="book" class="book-container hidden">
+                <div class="spine-line"></div>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="pdf-render-canvas" class="hidden"></canvas>
+
+    <script>
+        const pdfjsLib = window['pdfjs-dist/build/pdf'];
+        const { jsPDF } = window.jspdf;
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+
+        const fileInput = document.getElementById('pdf-upload');
+        const book = document.getElementById('book');
+        const bookScaler = document.getElementById('book-scaler');
+        const statusBox = document.getElementById('status-box');
+        const statusText = document.getElementById('status-text');
+        const pageInfo = document.getElementById('page-info');
+        const pageSlider = document.getElementById('page-slider');
+        const prevBtn = document.getElementById('prev-btn');
+        const nextBtn = document.getElementById('next-btn');
+        const toolbar = document.getElementById('toolbar');
+        const sidebar = document.getElementById('sidebar');
+        const thumbContainer = document.getElementById('thumb-container');
+        const headerFilename = document.getElementById('header-filename');
+        const toastEl = document.getElementById('toast');
+
+        let pdfDoc = null;
+        let totalSheets = 0;
+        let currentSheet = 0;
+        let sheets = [];
+        let isLocked = false;
+        let pageNotes = {}; 
+        let themes = ['white', 'sepia', 'dark'];
+        let currentThemeIdx = 0;
+        let currentBookWidth = 460;
+        let currentBookHeight = 640;
+
+        const lockSvg = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>`;
+        const unlockSvg = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z"></path></svg>`;
+
+        const fullscreenEnterSvg = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>`;
+        const fullscreenExitSvg = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 9V5m0 4H5m4 0l-5-5m11 5V5m0 4h4m-4 0l5-5m-5 11v4m0-4h4m-4 0l5 5M9 15v4m0-4H5m4 0l-5 5"></path></svg>`;
+
+        let toastTimeout;
+        function showToast(msg) {
+            toastEl.innerText = msg;
+            toastEl.classList.remove('translate-y-20', 'opacity-0');
+            toastEl.classList.add('translate-y-0', 'opacity-100');
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toastEl.classList.add('translate-y-20', 'opacity-0');
+                toastEl.classList.remove('translate-y-0', 'opacity-100');
+            }, 2500);
+        }
+
+        document.getElementById('ui-toggle-btn').onclick = () => {
+            const isCollapsed = toolbar.classList.toggle('collapsed');
+            document.getElementById('ui-toggle-icon').classList.toggle('rotate-180', isCollapsed);
+        };
+        document.getElementById('sidebar-toggle').onclick = () => {
+            const isOpen = sidebar.classList.toggle('open');
+            document.body.classList.toggle('sidebar-open', isOpen);
+            handleResize();
+        };
+
+        // 全螢幕按鈕邏輯
+        document.getElementById('fullscreen-btn').onclick = () => {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(err => {
+                    showToast(`無法切換全螢幕: ${err.message}`);
+                });
+            } else {
+                document.exitFullscreen();
+            }
+        };
+
+        // 監聽全螢幕狀態改變
+        document.addEventListener('fullscreenchange', () => {
+            const isFs = !!document.fullscreenElement;
+            document.body.classList.toggle('is-fullscreen', isFs);
+            
+            // 更換圖標
+            document.getElementById('fullscreen-icon').innerHTML = isFs ? fullscreenExitSvg : fullscreenEnterSvg;
+            document.getElementById('fullscreen-btn').setAttribute('data-title', isFs ? "退出全螢幕" : "全螢幕");
+            
+            // 自動收合/展開工具欄，享受滿版沉浸體驗
+            if (isFs) {
+                toolbar.classList.add('collapsed');
+                document.getElementById('ui-toggle-icon').classList.add('rotate-180');
+            } else {
+                toolbar.classList.remove('collapsed');
+                document.getElementById('ui-toggle-icon').classList.remove('rotate-180');
+            }
+            
+            showToast(isFs ? "已進入滿版閱讀 (可點擊右上角喚出選單)" : "已退出全螢幕");
+            handleResize();
+        });
+
+        function handleResize() {
+            const sw = window.innerWidth, sh = window.innerHeight;
+            const baseWidth = currentBookWidth * 2;
+            const baseHeight = currentBookHeight;
+            let scale;
+            
+            if (document.fullscreenElement) {
+                // 滿版模式：完全貼齊螢幕邊緣不留白
+                scale = Math.min(sw / baseWidth, sh / baseHeight);
+            } else {
+                // 一般模式：保留邊緣與工具列空間
+                scale = Math.min((sw * 0.94) / baseWidth, (sh * 0.85) / baseHeight);
+            }
+            bookScaler.style.transform = `scale(${scale})`;
+        }
+        window.addEventListener('resize', handleResize);
+        handleResize();
+
+        document.getElementById('theme-toggle').onclick = () => {
+            document.body.classList.remove(`theme-${themes[currentThemeIdx]}`);
+            currentThemeIdx = (currentThemeIdx + 1) % themes.length;
+            if (themes[currentThemeIdx] !== 'white') document.body.classList.add(`theme-${themes[currentThemeIdx]}`);
+            showToast(`已切換為 ${themes[currentThemeIdx]} 主題`);
+        };
+
+        document.getElementById('lock-toggle').onclick = (e) => {
+            isLocked = !isLocked;
+            document.getElementById('lock-icon').innerHTML = isLocked ? lockSvg : unlockSvg;
+            showToast(isLocked ? "閱讀器已鎖定" : "鎖定已解除");
+            updateUI();
+        };
+
+        fileInput.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const fileName = file.name.replace(/\.[^/.]+$/, "");
+            headerFilename.innerText = fileName;
+            
+            // 抓取檔案資訊提供給封面
+            const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2) + " MB";
+            const fileDate = new Date(file.lastModified).toLocaleDateString('zh-TW');
+
+            const savedNotes = localStorage.getItem(`pdf_notes_${fileName}`);
+            pageNotes = savedNotes ? JSON.parse(savedNotes) : {};
+
+            book.classList.add('hidden');
+            book.innerHTML = '<div class="spine-line"></div>';
+            thumbContainer.innerHTML = '';
+            statusBox.classList.remove('hidden');
+            currentSheet = 0;
+            sheets = [];
+
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                pdfDoc = await pdfjsLib.getDocument(arrayBuffer).promise;
+                const totalPages = pdfDoc.numPages;
+                totalSheets = Math.ceil((1 + totalPages + 1) / 2);
+                
+                // 動態計算 PDF 比例，修正紙張大小使畫面滿版不留白邊
+                const page1 = await pdfDoc.getPage(1);
+                const vp = page1.getViewport({ scale: 1 });
+                const pdfRatio = vp.height / vp.width;
+                currentBookWidth = 460;
+                currentBookHeight = 460 * pdfRatio;
+                document.documentElement.style.setProperty('--book-height', `${currentBookHeight}px`);
+
+                pageSlider.max = totalSheets;
+                pageSlider.value = 0;
+
+                for (let p = 1; p <= totalPages; p++) {
+                    const thumbItem = document.createElement('div');
+                    thumbItem.className = 'thumb-item mb-4 cursor-pointer transition-all duration-300 rounded-lg overflow-hidden border-2 border-transparent hover:border-amber-400 hover:shadow-lg';
+                    thumbItem.dataset.pageNum = p;
+                    const canvas = document.createElement('canvas');
+                    thumbItem.appendChild(canvas);
+                    thumbContainer.appendChild(thumbItem);
+                    
+                    const page = await pdfDoc.getPage(p);
+                    const viewport = page.getViewport({ scale: 0.6 });
+                    canvas.width = viewport.width; canvas.height = viewport.height;
+                    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+
+                    thumbItem.onclick = () => {
+                        const targetSheet = Math.floor(p / 2);
+                        jumpToSheet(targetSheet);
+                    };
+                }
+
+                for (let i = 0; i < totalSheets; i++) {
+                    statusText.innerText = `精心排版中... (${i + 1}/${totalSheets})`;
+                    const sheet = document.createElement('div');
+                    sheet.className = 'sheet';
+                    sheet.style.zIndex = totalSheets - i;
+
+                    if (i === 0) {
+                        sheet.appendChild(createCover({ name: fileName, pages: totalPages, size: fileSizeMB, date: fileDate }));
+                    } else {
+                        const pIdx = i * 2;
+                        sheet.appendChild(pIdx <= totalPages ? await renderPdfPage(pIdx, 'front') : createEndCover());
+                    }
+
+                    const bIdx = i * 2 + 1;
+                    if (bIdx <= totalPages) {
+                        sheet.appendChild(await renderPdfPage(bIdx, 'back'));
+                    } else if (i === totalSheets - 1) {
+                        sheet.appendChild(createEndCover());
+                    } else {
+                        sheet.appendChild(Object.assign(document.createElement('div'), {className: 'page back'}));
+                    }
+
+                    book.appendChild(sheet);
+                    sheets.push(sheet);
+                    
+                    refreshNotes(i * 2);
+                    refreshNotes(i * 2 + 1);
+                }
+
+                updateUI();
+                statusBox.classList.add('hidden');
+                book.classList.remove('hidden');
+                handleResize();
+                showToast("文件已成功載入");
+            } catch (err) {
+                statusText.innerText = "讀取錯誤";
+            }
+        });
+
+        function jumpToSheet(target) {
+            if (target > currentSheet) while(currentSheet < target) flipNext();
+            else while(currentSheet > target) flipPrev();
+        }
+
+        pageSlider.oninput = (e) => jumpToSheet(parseInt(e.target.value));
+
+        function updateUI() {
+            pageInfo.innerText = `${currentSheet} / ${totalSheets}`;
+            pageSlider.value = currentSheet;
+            document.getElementById('progress-fill').style.width = `${(currentSheet / totalSheets) * 100}%`;
+            
+            prevBtn.disabled = currentSheet === 0 || isLocked;
+            nextBtn.disabled = currentSheet === totalSheets || isLocked;
+
+            let shift = (currentSheet === 0) ? -25 : (currentSheet === totalSheets ? 25 : 0);
+            book.style.transform = `translateX(${shift}%)`;
+
+            document.querySelectorAll('.thumb-item').forEach(item => {
+                const p = parseInt(item.dataset.pageNum);
+                item.classList.toggle('active', p === currentSheet * 2 || p === currentSheet * 2 + 1);
+            });
+        }
+
+        const modal = document.getElementById('modal-overlay');
+        const noteTextarea = document.getElementById('note-textarea');
+        document.getElementById('add-note-btn').onclick = () => {
+            if (!pdfDoc) return;
+            let pNum = currentSheet * 2; 
+            if (currentSheet === 0) pNum = 1;
+            noteTextarea.value = pageNotes[pNum] || "";
+            modal.style.display = 'flex';
+        };
+        document.getElementById('save-note').onclick = () => {
+            let pNum = currentSheet * 2;
+            if (currentSheet === 0) return;
+            pageNotes[pNum] = noteTextarea.value;
+            
+            if (headerFilename.innerText) {
+                localStorage.setItem(`pdf_notes_${headerFilename.innerText}`, JSON.stringify(pageNotes));
+            }
+
+            refreshNotes(pNum);
+            modal.style.display = 'none';
+            showToast("筆記已自動儲存");
+        };
+        document.getElementById('cancel-note').onclick = () => modal.style.display = 'none';
+
+        function refreshNotes(pNum) {
+            const pages = book.querySelectorAll(`.page[data-page="${pNum}"]`);
+            pages.forEach(p => {
+                const ex = p.querySelector('.page-note');
+                if (ex) ex.remove();
+                if (pageNotes[pNum]) {
+                    const noteDiv = document.createElement('div');
+                    noteDiv.className = 'page-note';
+                    noteDiv.innerText = pageNotes[pNum];
+                    p.appendChild(noteDiv);
+                }
+            });
+        }
+
+        document.getElementById('export-btn').onclick = async () => {
+            if (!pdfDoc) return;
+            statusBox.classList.remove('hidden');
+            statusText.innerText = "正在匯出高品質 PDF...";
+            const doc = new jsPDF('p', 'pt', 'a4');
+            for (let i = 1; i <= pdfDoc.numPages; i++) {
+                const page = await pdfDoc.getPage(i);
+                const viewport = page.getViewport({ scale: 2.5 });
+                const canvas = document.createElement('canvas');
+                canvas.width = viewport.width; canvas.height = viewport.height;
+                const ctx = canvas.getContext('2d');
+                await page.render({ canvasContext: ctx, viewport }).promise;
+                if (pageNotes[i]) {
+                    ctx.fillStyle = "rgba(255, 249, 196, 0.95)";
+                    ctx.fillRect(40, viewport.height - 120, viewport.width - 80, 80);
+                    ctx.fillStyle = "#5d4037";
+                    ctx.font = "italic bold 28px sans-serif";
+                    ctx.fillText("Note: " + pageNotes[i], 70, viewport.height - 70);
+                }
+                const imgData = canvas.toDataURL('image/jpeg', 0.95);
+                if (i > 1) doc.addPage();
+                doc.addImage(imgData, 'JPEG', 0, 0, doc.internal.pageSize.getWidth(), doc.internal.pageSize.getHeight());
+            }
+            doc.save(`[筆記版] ${headerFilename.innerText}.pdf`);
+            statusBox.classList.add('hidden');
+            showToast("匯出完成");
+        };
+
+        function createCover(meta) {
+            const div = document.createElement('div');
+            div.className = 'page front info-page shadow-inner';
+            div.innerHTML = `
+                <div class="gutter-shadow"></div>
+                <div class="p-16 flex flex-col h-full relative z-10">
+                    <div class="w-14 h-[3px] bg-amber-500 mb-10 shadow-lg"></div>
+                    <h1 class="text-3xl font-serif font-bold text-zinc-800 leading-[1.4] mb-8 break-words">${meta.name}</h1>
+                    
+                    <div class="flex flex-col gap-4 mt-2 text-xs font-serif text-zinc-600">
+                        <div class="flex items-center gap-3 border-b border-zinc-200/50 pb-2">
+                            <span class="w-16 text-zinc-400 font-sans text-[10px] tracking-widest uppercase">PAGES</span>
+                            <span class="font-bold text-sm">${meta.pages}</span>
+                        </div>
+                        <div class="flex items-center gap-3 border-b border-zinc-200/50 pb-2">
+                            <span class="w-16 text-zinc-400 font-sans text-[10px] tracking-widest uppercase">SIZE</span>
+                            <span class="font-bold text-sm">${meta.size}</span>
+                        </div>
+                        <div class="flex items-center gap-3 border-b border-zinc-200/50 pb-2">
+                            <span class="w-16 text-zinc-400 font-sans text-[10px] tracking-widest uppercase">DATE</span>
+                            <span class="font-bold text-sm">${meta.date}</span>
+                        </div>
+                    </div>
+
+                    <div class="mt-auto pt-10 text-zinc-400 font-serif italic">
+                        <p class="text-[10px] font-black tracking-[0.5em] uppercase opacity-40 tracking-widest">Library Collection</p>
+                    </div>
+                </div>
+            `;
+            return div;
+        }
+
+        function createEndCover() {
+            const div = document.createElement('div');
+            div.className = 'page back info-page flex items-center justify-center bg-zinc-50';
+            div.innerHTML = `<div class="gutter-shadow"></div><div class="text-[9px] font-black tracking-[0.6em] text-zinc-300 uppercase italic">Finish.</div>`;
+            return div;
+        }
+
+        async function renderPdfPage(pNum, side) {
+            const div = document.createElement('div');
+            div.className = `page ${side}`;
+            div.dataset.page = pNum;
+            try {
+                const page = await pdfDoc.getPage(pNum);
+                const canvas = document.createElement('canvas');
+                const viewport = page.getViewport({ scale: 2.2 });
+                canvas.width = viewport.width; canvas.height = viewport.height;
+                const ctx = canvas.getContext('2d');
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = 'high';
+                await page.render({ canvasContext: ctx, viewport }).promise;
+                const img = document.createElement('img');
+                img.src = canvas.toDataURL('image/png');
+                img.className = 'pdf-content';
+                img.setAttribute('draggable', 'false');
+                div.appendChild(img);
+                const tag = document.createElement('div');
+                tag.className = 'absolute bottom-4 w-full text-center text-[8px] text-zinc-400 font-serif italic opacity-40 tracking-widest';
+                tag.innerText = `— ${pNum} —`;
+                div.appendChild(tag);
+            } catch (e) { div.innerHTML = `<div class="p-10 text-xs">Error</div>`; }
+            div.appendChild(Object.assign(document.createElement('div'), {className: 'gutter-shadow'}));
+            return div;
+        }
+
+        let startX = 0, isDragging = false;
+        const onStart = (e) => {
+            if (isLocked) return;
+            if (e.target.closest('button') || e.target.closest('label') || e.target.closest('textarea') || e.target.closest('input')) return;
+            if (e.type === 'mousedown') e.preventDefault();
+            startX = e.type.includes('touch') ? e.touches[0].clientX : e.clientX;
+            isDragging = true;
+        };
+        const onEnd = (e) => {
+            if (!isDragging || isLocked) return;
+            const endX = e.type.includes('touch') ? e.changedTouches[0].clientX : e.clientX;
+            const delta = endX - startX;
+            if (delta < -60) flipNext(); else if (delta > 60) flipPrev();
+            isDragging = false;
+        };
+        document.getElementById('book-viewport').addEventListener('mousedown', onStart);
+        window.addEventListener('mouseup', onEnd);
+        document.getElementById('book-viewport').addEventListener('touchstart', onStart, {passive: false});
+        document.getElementById('book-viewport').addEventListener('touchend', onEnd, {passive: false});
+
+        function flipNext() { if (currentSheet < totalSheets) { sheets[currentSheet].classList.add('flipped'); sheets[currentSheet].style.zIndex = currentSheet + 1; currentSheet++; updateUI(); } }
+        function flipPrev() { if (currentSheet > 0) { currentSheet--; sheets[currentSheet].classList.remove('flipped'); sheets[currentSheet].style.zIndex = totalSheets - currentSheet; updateUI(); } }
+
+        nextBtn.onclick = flipNext;
+        prevBtn.onclick = flipPrev;
+        document.addEventListener('keydown', (e) => {
+            if (isLocked) return;
+            if (e.key === 'ArrowRight') flipNext(); else if (e.key === 'ArrowLeft') flipPrev();
+        });
+    </script>
+</body>
+</html>
